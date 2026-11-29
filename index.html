@@ -8477,8 +8477,15 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
       fieldBtn?.classList.remove('active');
     }
     function switchRole(roleId) {
+      // Flush pending edits while the outgoing character is still active, then
+      // cancel its timer so it cannot save after the tab switch.
+      if (syncTimeout) {
+        clearTimeout(syncTimeout);
+        syncTimeout = null;
+      }
       if (activeRole !== 'gm' && activeRole !== 'console' && allPlayersData[activeRole] && !isRemoteUpdate) {
         allPlayersData[activeRole] = gatherFormData();
+        if (hasUnsavedSheetEdits && isCloudInitialized) saveActivePlayerToCloud(true);
         hasUnsavedSheetEdits = false;
       }
 
@@ -10137,7 +10144,13 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
     function syncToFirebaseDebounced(delay = 1000) {
       if (isRemoteUpdate || !isCloudInitialized) return;
       clearTimeout(syncTimeout);
-      syncTimeout = setTimeout(() => { saveActivePlayerToCloud(true); }, delay);
+      const scheduledRole = activeRole;
+      const scheduledEditVersion = localSheetEditVersion;
+      syncTimeout = setTimeout(() => {
+        // A delayed sheet save must never run against a different character tab.
+        if (activeRole !== scheduledRole || localSheetEditVersion !== scheduledEditVersion) return;
+        saveActivePlayerToCloud(true);
+      }, delay);
     }
 
     function saveActivePlayerToCloud(silent = false) {
@@ -10180,7 +10193,21 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
       if (isPlayerSheetSave) {
         payload[`characters/${savedRole}`] = JSON.parse(JSON.stringify(allPlayersData[savedRole]));
       } else {
-        payload.characters = JSON.parse(JSON.stringify(allPlayersData));
+        // Master updates each character path independently instead of replacing the
+        // entire characters object, reducing the risk of stale sessions erasing sheets.
+        Object.entries(allPlayersData || {}).forEach(([characterId, characterData]) => {
+          if (!characterData || typeof characterData !== 'object') return;
+          const characterName = String(characterData.inputs?.['char-name'] || '').trim();
+          const hasSheetContent = characterName || Object.keys(characterData).some(key =>
+            key !== 'inputs' && characterData[key] != null &&
+            (Array.isArray(characterData[key]) ? characterData[key].length > 0 :
+             typeof characterData[key] === 'object' ? Object.keys(characterData[key]).length > 0 :
+             String(characterData[key]).trim() !== '')
+          );
+          // Avoid pushing blank character objects from an incomplete/stale Master cache.
+          if (!hasSheetContent && !forceFullCharacterSave) return;
+          payload[`characters/${characterId}`] = JSON.parse(JSON.stringify(characterData));
+        });
       }
 
       gameRef.update(payload).then(() => {
