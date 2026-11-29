@@ -10011,6 +10011,23 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
       }
     });
 
+    // Merge cloud sheets with the local cache instead of dropping locally loaded
+    // sheets when a Firebase snapshot temporarily omits a character path.
+    function mergeCloudCharacters(cloudCharacters) {
+      const cloud = cloudCharacters && typeof cloudCharacters === 'object' ? cloudCharacters : {};
+      const merged = {};
+      (playerList || []).forEach(characterId => {
+        if (Object.prototype.hasOwnProperty.call(cloud, characterId)) {
+          merged[characterId] = cloud[characterId];
+        } else if (allPlayersData && Object.prototype.hasOwnProperty.call(allPlayersData, characterId)) {
+          merged[characterId] = allPlayersData[characterId];
+        } else {
+          merged[characterId] = createBlankCharacterData('');
+        }
+      });
+      return merged;
+    }
+
     gameRef.on('value', snapshot => {
       const cloudData = snapshot.val();
       const preserveLocalSheet = hasUnsavedSheetEdits && activeRole !== 'gm' && activeRole !== 'console';
@@ -10020,7 +10037,7 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
         isCloudInitialized = true;
         if (cloudData && cloudData.characters) {
           if (Array.isArray(cloudData.playerList)) playerList = cloudData.playerList;
-          allPlayersData = cloudData.characters;
+          allPlayersData = mergeCloudCharacters(cloudData.characters);
           if (preserveLocalSheet && pendingActiveData) allPlayersData[activeRole] = pendingActiveData;
           migrateChizeCharacters();
           if (Array.isArray(cloudData.objectives)) setObjectivesFromCloud(cloudData.objectives,cloudData.deletedObjectives);
@@ -10073,7 +10090,7 @@ function addTechniqueRow(name = '', cost = 2, category = 'attack', desc = '', lv
 
       if (Array.isArray(cloudData.playerList)) playerList = cloudData.playerList;
       if (cloudData.characters) {
-        allPlayersData = cloudData.characters;
+        allPlayersData = mergeCloudCharacters(cloudData.characters);
         if (preserveLocalSheet && pendingActiveData) allPlayersData[activeRole] = pendingActiveData;
         migrateChizeCharacters();
       }
